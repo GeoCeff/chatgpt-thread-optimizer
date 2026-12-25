@@ -233,6 +233,39 @@ function readStatsExpression() {
   })()`;
 }
 
+function readPopupExpression() {
+  return `(() => {
+    const doc = document.querySelector('#popup-frame')?.contentDocument;
+    const button = doc?.querySelector('#togglePause');
+    const text = (selector) => doc?.querySelector(selector)?.textContent.trim();
+
+    return {
+      status: text('#status'),
+      pill: text('#statePill'),
+      preset: text('#presetBadge'),
+      pauseLabel: text('#togglePause'),
+      pauseDisabled: button?.disabled,
+      pauseFocused: Boolean(button) && doc.activeElement === button,
+      expandDisabled: doc?.querySelector('#expandAll')?.disabled,
+      enabled: doc?.querySelector('#enabled')?.checked,
+      parkedTurns: document.querySelectorAll('.cglf-parked').length
+    };
+  })()`;
+}
+
+function clickPopupExpression(selector) {
+  return `(() => {
+    const control = document.querySelector('#popup-frame').contentDocument.querySelector('${selector}');
+    control.focus();
+    control.click();
+  })()`;
+}
+
+async function waitForPopupStatus(client, status) {
+  await waitFor(client, `${readPopupExpression()}.status === ${JSON.stringify(status)}`);
+  return evaluate(client, readPopupExpression());
+}
+
 async function run() {
   const server = await startStaticServer();
   const port = 9333 + Math.floor(Math.random() * 400);
@@ -469,6 +502,144 @@ async function run() {
     assert(restored.updatedLabel === "Updated while parked", `Expected the page's own label update to survive, got ${restored.updatedLabel}.`);
     assert(restored.matches, "Expected attributes and content to match the original after disable.");
 
+    console.log("Checking per-tab pause and resume");
+    await evaluate(pageClient, `(() => {
+      document.activeElement.blur();
+      window.__cglfFixture.turns[4].querySelector('textarea').remove();
+      return chrome.storage.sync.set({ enabled: true });
+    })()`);
+    await waitFor(pageClient, `document.querySelectorAll('.cglf-parked').length === ${appendedAggressiveParkedTurns}`);
+    await evaluate(pageClient, `window.__cglfFixture.turns[0].click()`);
+    await waitFor(pageClient, `document.querySelectorAll('.cglf-parked').length === ${appendedAggressiveParkedTurns - 1}`);
+
+    const paused = await evaluate(pageClient, `(async () => {
+      const { turns, live } = window.__cglfFixture;
+      const selection = window.getSelection();
+      const readStorage = async () => JSON.stringify(await chrome.storage.sync.get(null));
+      const storageBefore = await readStorage();
+
+      turns[2].focus();
+      selection.selectAllChildren(live.querySelector('p'));
+      const selectedBefore = selection.getRangeAt(0).toString();
+      const response = await window.__cglfDemo.sendRuntimeMessage({ type: 'CGLF_SET_PAUSED', paused: true });
+
+      return {
+        response,
+        parkedTurns: document.querySelectorAll('.cglf-parked').length,
+        hiddenContent: turns.filter((turn) => getComputedStyle(turn.firstElementChild).display === 'none').length,
+        badgeExists: document.querySelector('.cglf-badge') !== null,
+        focusKept: document.activeElement === turns[2],
+        focusedLabel: turns[2].getAttribute('aria-label'),
+        selectionKept: selectedBefore.length > 0 && selection.getRangeAt(0).toString() === selectedBefore,
+        storageUnchanged: await readStorage() === storageBefore
+      };
+    })()`);
+    assert(paused.response.paused === true, "Expected the pause reply to report paused.");
+    assert(paused.response.settings.enabled === true, "Expected pause to leave the global toggle on.");
+    assert(paused.response.stats.parkedTurns === 0, `Expected the pause reply to report 0 parked, got ${paused.response.stats.parkedTurns}.`);
+    assert(paused.parkedTurns === 0, `Expected 0 parked turns while paused, got ${paused.parkedTurns}.`);
+    assert(paused.hiddenContent === 0, `Expected no hidden turn content while paused, got ${paused.hiddenContent}.`);
+    assert(!paused.badgeExists, "Expected the badge hidden while paused.");
+    assert(paused.focusKept, "Expected focus to stay on the restored turn.");
+    assert(paused.focusedLabel === null, `Expected the placeholder label removed, got ${paused.focusedLabel}.`);
+    assert(paused.selectionKept, "Expected the text selection to survive pausing.");
+    assert(paused.storageUnchanged, "Expected pausing not to write storage.");
+
+    // The temporary tabindex goes away once focus leaves the restored turn.
+    await evaluate(pageClient, `(() => {
+      window.__cglfFixture.turns[2].blur();
+      return window.__cglfDemo.sendRuntimeMessage({ type: 'CGLF_RUN_NOW' });
+    })()`);
+    await waitFor(pageClient, `window.__cglfFixture.turns[2].getAttribute('tabindex') === null`);
+
+    // New turns and changed settings are processed, but nothing parks until resume.
+    const pausedTotalTurns = appendedTurns + 1;
+    await evaluate(pageClient, `document.querySelector('#add-turn').click()`);
+    await waitFor(pageClient, `document.querySelectorAll('.cglf-contained-turn').length === ${pausedTotalTurns}`);
+    const parkedWhilePaused = await evaluate(pageClient, `(async () => {
+      await chrome.storage.sync.set({ keepLastTurns: 8 });
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return document.querySelectorAll('.cglf-parked').length;
+    })()`);
+    assert(parkedWhilePaused === 0, `Expected no parking while paused, got ${parkedWhilePaused}.`);
+
+    const resumed = await evaluate(pageClient, `(async () => {
+      const { turns } = window.__cglfFixture;
+      const isParked = (turn) => turn.classList.contains('cglf-parked');
+
+      window.getSelection().selectAllChildren(turns[1].querySelector('p'));
+      const response = await window.__cglfDemo.sendRuntimeMessage({ type: 'CGLF_SET_PAUSED', paused: false });
+
+      return {
+        response,
+        parkedTurns: document.querySelectorAll('.cglf-parked').length,
+        userExpandedParked: isParked(turns[0]),
+        selectedParked: isParked(turns[1])
+      };
+    })()`);
+    assert(resumed.response.paused === false, "Expected the resume reply to report not paused.");
+    assert(!resumed.userExpandedParked, "Expected a user-expanded turn to stay expanded after resume.");
+    assert(!resumed.selectedParked, "Expected a turn with selected text to stay live on resume.");
+    assert(resumed.parkedTurns === pausedTotalTurns - 10, `Expected ${pausedTotalTurns - 10} parked turns after resume, got ${resumed.parkedTurns}.`);
+
+    await evaluate(pageClient, `(() => {
+      window.getSelection().removeAllRanges();
+      return window.__cglfDemo.sendRuntimeMessage({ type: 'CGLF_RUN_NOW' });
+    })()`);
+    await waitFor(pageClient, `document.querySelectorAll('.cglf-parked').length === ${pausedTotalTurns - 9}`);
+
+    console.log("Checking popup pause control and reload reset");
+    const popupUrl = `${server.origin}/demo/popup.html?turns=${fixtureTurns}`;
+    const activeStatus = `${defaultParkedTurns} parked of ${fixtureTurns} turns`;
+    const pausedStatus = `Paused in this tab · ${fixtureTurns} turns live`;
+    await pageClient.send("Page.navigate", { url: popupUrl });
+
+    const popupActive = await waitForPopupStatus(pageClient, activeStatus);
+    assert(popupActive.pill === "Active", `Expected Active pill, got ${popupActive.pill}.`);
+    assert(popupActive.pauseLabel === "Pause in this tab", `Unexpected pause label: ${popupActive.pauseLabel}.`);
+    assert(!popupActive.pauseDisabled && !popupActive.expandDisabled, "Expected popup actions enabled when connected.");
+
+    await evaluate(pageClient, clickPopupExpression("#togglePause"));
+    const popupPaused = await waitForPopupStatus(pageClient, pausedStatus);
+    assert(popupPaused.pill === "Tab paused", `Expected Tab paused pill, got ${popupPaused.pill}.`);
+    assert(popupPaused.pauseLabel === "Resume in this tab", `Unexpected resume label: ${popupPaused.pauseLabel}.`);
+    assert(popupPaused.pauseFocused && !popupPaused.pauseDisabled, "Expected the pause button to keep focus and stay enabled.");
+    assert(popupPaused.expandDisabled, "Expected Expand all disabled while paused.");
+    assert(popupPaused.enabled && popupPaused.preset === "Balanced", "Expected global toggle and preset unchanged by pause.");
+    assert(popupPaused.parkedTurns === 0, `Expected 0 parked turns from popup pause, got ${popupPaused.parkedTurns}.`);
+
+    const popupStorage = await evaluate(pageClient, `chrome.storage.sync.get(null).then(JSON.stringify)`);
+    assert(popupStorage === "{}", `Expected popup pause not to write storage, got ${popupStorage}.`);
+
+    // The master toggle disables the control without clearing the tab's pause.
+    await evaluate(pageClient, clickPopupExpression("#enabled"));
+    const popupOff = await waitForPopupStatus(pageClient, `Off · ${fixtureTurns} turns live`);
+    assert(popupOff.pill === "Off" && popupOff.pauseDisabled, "Expected pause unavailable while the optimizer is off.");
+    await evaluate(pageClient, clickPopupExpression("#enabled"));
+    const popupBackOn = await waitForPopupStatus(pageClient, pausedStatus);
+    assert(popupBackOn.parkedTurns === 0 && !popupBackOn.pauseDisabled, "Expected the tab to stay paused after toggling the optimizer.");
+
+    await evaluate(pageClient, clickPopupExpression("#togglePause"));
+    const popupResumed = await waitForPopupStatus(pageClient, activeStatus);
+    assert(popupResumed.parkedTurns === defaultParkedTurns, `Expected ${defaultParkedTurns} parked turns after popup resume, got ${popupResumed.parkedTurns}.`);
+
+    await evaluate(pageClient, `window.__cglfDemo.setTabMode('not-chatgpt')`);
+    await evaluate(pageClient, clickPopupExpression("#runNow"));
+    const popupUnavailable = await waitForPopupStatus(pageClient, "Open ChatGPT to connect");
+    assert(popupUnavailable.pauseDisabled, "Expected pause unavailable on a non-ChatGPT tab.");
+
+    await evaluate(pageClient, `window.__cglfDemo.setTabMode('connected')`);
+    await evaluate(pageClient, clickPopupExpression("#runNow"));
+    await waitForPopupStatus(pageClient, activeStatus);
+    await evaluate(pageClient, clickPopupExpression("#togglePause"));
+    await waitForPopupStatus(pageClient, pausedStatus);
+
+    // Navigating to the same URL loads a fresh document, as a reload does.
+    await pageClient.send("Page.navigate", { url: popupUrl });
+    const popupReloaded = await waitForPopupStatus(pageClient, activeStatus);
+    assert(popupReloaded.pauseLabel === "Pause in this tab", "Expected a page reload to clear the pause.");
+    assert(popupReloaded.parkedTurns === defaultParkedTurns, `Expected ${defaultParkedTurns} parked turns after reload, got ${popupReloaded.parkedTurns}.`);
+
     console.log("Long-thread simulation passed.");
     console.log(JSON.stringify({
       initial,
@@ -479,7 +650,11 @@ async function run() {
       expandedAll,
       inUse,
       expanded,
-      restored
+      restored,
+      paused,
+      resumed,
+      popupPaused,
+      popupReloaded
     }, null, 2));
   } finally {
     pageClient?.close();

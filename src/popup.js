@@ -60,6 +60,8 @@ const controls = {
   presetButtons: Array.from(document.querySelectorAll(".preset-btn[data-preset]")),
   presetSummary: document.querySelector("#presetSummary"),
   resetDefaults: document.querySelector("#resetDefaults"),
+  togglePause: document.querySelector("#togglePause"),
+  pauseHint: document.querySelector("#pauseHint"),
   runNow: document.querySelector("#runNow"),
   expandAll: document.querySelector("#expandAll"),
   storageNotice: document.querySelector("#storageNotice")
@@ -67,6 +69,8 @@ const controls = {
 
 let settings = { ...DEFAULT_SETTINGS };
 let lastStats = null;
+// Reported by the connected tab; null when the tab did not report a pause state.
+let tabPaused = null;
 let connectionState = "loading";
 let connectionReason = "";
 let refreshTimer = null;
@@ -218,8 +222,47 @@ function setRatioVisual(percent, valueText) {
   controls.ratioTrack.setAttribute("aria-valuetext", valueText);
 }
 
+function getPauseHint(paused) {
+  if (connectionState === "loading") {
+    return "Checking active tab...";
+  }
+
+  if (connectionState !== "connected") {
+    return "Unavailable until a ChatGPT tab is connected.";
+  }
+
+  if (paused === null) {
+    return "Reload this ChatGPT tab to use pause.";
+  }
+
+  if (!settings.enabled) {
+    return paused
+      ? "Thread Optimizer is off. This tab stays paused when you turn it back on."
+      : "Thread Optimizer is off, so there is nothing to pause.";
+  }
+
+  return paused
+    ? "Older turns stay live here. Resume, or reload the page, to park them again."
+    : "Restores parked turns for find, copy, and screen readers until you resume or reload.";
+}
+
+function renderPauseState() {
+  const paused = connectionState === "connected" ? tabPaused : null;
+  const canToggle = paused !== null && settings.enabled;
+  const isPaused = canToggle && paused;
+
+  controls.popup.dataset.tabPaused = String(isPaused);
+  controls.statePill.textContent = !settings.enabled ? "Off" : isPaused ? "Tab paused" : "Active";
+  controls.togglePause.disabled = !canToggle;
+  controls.togglePause.textContent = paused ? "Resume in this tab" : "Pause in this tab";
+  controls.pauseHint.textContent = getPauseHint(paused);
+  // Nothing is parked while paused, and expanding would outlast the pause.
+  controls.expandAll.disabled = isPaused;
+}
+
 function renderStatusAndStats() {
   controls.popup.dataset.connection = connectionState;
+  renderPauseState();
 
   if (connectionState === "loading") {
     setStatus("Checking active tab...");
@@ -232,7 +275,8 @@ function renderStatusAndStats() {
 
   if (connectionState === "connected") {
     if (!lastStats) {
-      setStatus(settings.enabled ? "Connected · no stats yet" : "Paused · no stats yet");
+      const label = !settings.enabled ? "Off" : tabPaused ? "Paused in this tab" : "Connected";
+      setStatus(`${label} · no stats yet`);
       controls.statCounts.textContent = "— / —";
       controls.statPercent.textContent = "—";
       setRatioVisual(0, "No turn stats reported yet");
@@ -253,11 +297,20 @@ function renderStatusAndStats() {
     );
 
     if (!settings.enabled) {
-      setStatus(totalTurns > 0 ? `Paused · ${totalTurns} turns live` : "Paused");
+      setStatus(totalTurns > 0 ? `Off · ${totalTurns} turns live` : "Off");
       controls.statDetail.textContent =
         totalTurns > 0
-          ? `Optimizer is paused. All ${totalTurns} detected turns stay live.`
-          : "Optimizer is paused. Toggle on to park older turns.";
+          ? `Optimizer is off. All ${totalTurns} detected turns stay live.`
+          : "Optimizer is off. Toggle on to park older turns.";
+      return;
+    }
+
+    if (tabPaused) {
+      setStatus(
+        totalTurns > 0 ? `Paused in this tab · ${liveTurns} turns live` : "Paused in this tab"
+      );
+      controls.statDetail.textContent =
+        "Parking is paused in this tab only. Your saved settings are unchanged.";
       return;
     }
 
@@ -271,7 +324,7 @@ function renderStatusAndStats() {
     if (parkedTurns === 0) {
       setStatus(`0 parked of ${totalTurns} turns`);
       controls.statDetail.textContent =
-        `All ${totalTurns} turns are live (within recent window, short, or expanded).`;
+        `All ${totalTurns} turns are live (within recent window, short, expanded, or in use).`;
       return;
     }
 
@@ -365,7 +418,6 @@ function renderSettings(nextSettings) {
   controls.showBadge.checked = settings.showBadge;
 
   controls.popup.dataset.enabled = String(settings.enabled);
-  controls.statePill.textContent = settings.enabled ? "Active" : "Paused";
 
   renderPresetState();
   renderStatusAndStats();
@@ -463,6 +515,7 @@ async function sendToActiveTab(message) {
     connectionState = "connected";
     connectionReason = "";
     lastStats = sanitizeStats(response?.stats);
+    tabPaused = typeof response?.paused === "boolean" ? response.paused : null;
     renderStatusAndStats();
     return response;
   } catch (error) {
@@ -604,6 +657,10 @@ function bindControlEvents() {
 
   controls.resetDefaults.addEventListener("click", () => {
     resetToDefaults();
+  });
+
+  controls.togglePause.addEventListener("click", () => {
+    sendToActiveTab({ type: "CGLF_SET_PAUSED", paused: !tabPaused });
   });
 
   controls.runNow.addEventListener("click", async () => {
