@@ -55,6 +55,22 @@ The content script watches the conversation area with a `MutationObserver`. When
 
 The implementation favors reversible DOM and CSS changes over aggressive deletion. That makes it less likely to break when ChatGPT updates its frontend.
 
+## Popup Controls
+
+The extension popup provides:
+
+- **Master enable toggle** with active/paused state indicator.
+- **Live parked/total turn ratio** showing actual parked vs. total turns and a simple progress bar when connected to a ChatGPT tab (with graceful fallbacks when disconnected, missing stats, or missing tab access).
+- **Optimization presets**:
+  - **Conservative** (`20` recent turns live, `480` char threshold, heavy-block containment off)
+  - **Balanced** (default: `10` recent turns live, `220` char threshold, heavy-block containment on)
+  - **Aggressive** (`5` recent turns live, `80` char threshold, heavy-block containment on)
+  - Automatically detects **Custom** when sliders or checkboxes differ from a preset, preserves the current enable toggle state when selecting presets, and offers one-click **Reset defaults**.
+- **Setting explanations & local-only disclosure**: clarifies that optimization affects local browser rendering only and never alters conversation history, model behavior, token usage, or account credits.
+- **Rescan** and **Expand all** actions for the active tab.
+
+To preview the popup locally against a generated thread with `demo/chrome-shim.js`, run `npm run demo` and open `/demo/popup.html`.
+
 ## Project Structure
 
 ```text
