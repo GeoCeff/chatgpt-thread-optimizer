@@ -21,6 +21,16 @@
     'article:has([data-message-author-role])'
   ];
 
+  const OPEN_EDITOR_SELECTOR = [
+    "textarea:not([readonly]):not([disabled])",
+    '[contenteditable=""]',
+    '[contenteditable="true"]',
+    '[contenteditable="plaintext-only"]'
+  ].join(",");
+
+  // turn -> Map(attribute name -> { original, applied }), held only while parked.
+  const attributeOverrides = new WeakMap();
+
   const state = {
     settings: { ...DEFAULT_SETTINGS },
     observer: null,
@@ -106,9 +116,20 @@
     return a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1;
   }
 
-  function removeNestedCandidates(candidates) {
-    return candidates.filter((candidate) => {
-      return !candidates.some((other) => other !== candidate && other.contains(candidate));
+  // Every candidate is a descendant of root, so the walk can stop there.
+  function removeNestedCandidates(candidates, root) {
+    return [...candidates].filter((candidate) => {
+      let ancestor = candidate.parentElement;
+
+      while (ancestor && ancestor !== root) {
+        if (candidates.has(ancestor)) {
+          return false;
+        }
+
+        ancestor = ancestor.parentElement;
+      }
+
+      return true;
     });
   }
 
@@ -128,7 +149,7 @@
       }
     });
 
-    return removeNestedCandidates([...candidates])
+    return removeNestedCandidates(candidates, root)
       .filter((node) => normalizeText(node.textContent).length > 0)
       .sort(compareDocumentPosition);
   }
@@ -158,12 +179,28 @@
     return text.length > 180 ? `${text.slice(0, 177)}...` : text;
   }
 
+  function isTurnInUse(turn) {
+    const active = document.activeElement;
+    // Focus on an already parked placeholder is keyboard navigation, not use of its content.
+    const isPlaceholderFocus = active === turn && turn.classList.contains("cglf-parked");
+
+    return (
+      (turn.contains(active) && !isPlaceholderFocus) ||
+      turn.querySelector(OPEN_EDITOR_SELECTOR) !== null
+    );
+  }
+
   function shouldParkTurn(turn, index, turns) {
     const recentBoundary = turns.length - state.settings.keepLastTurns;
     const isOlderThanWindow = index < recentBoundary;
     const hasEnoughText = normalizeText(turn.textContent).length >= state.settings.minCharactersToPark;
 
-    return isOlderThanWindow && hasEnoughText && turn.dataset.cglfUserExpanded !== "true";
+    return (
+      isOlderThanWindow &&
+      hasEnoughText &&
+      turn.dataset.cglfUserExpanded !== "true" &&
+      !isTurnInUse(turn)
+    );
   }
 
   function containTurn(turn) {
@@ -176,60 +213,68 @@
     }
   }
 
+  function overrideAttribute(turn, name, value) {
+    const overrides = attributeOverrides.get(turn) ?? new Map();
+    const previous = overrides.get(name);
+    const current = turn.getAttribute(name);
+    // A value we did not apply belongs to the page, including updates made while parked.
+    const original = previous && current === previous.applied ? previous.original : current;
+
+    overrides.set(name, { original, applied: value });
+    attributeOverrides.set(turn, overrides);
+    turn.setAttribute(name, value);
+  }
+
+  function restoreAttributes(turn) {
+    attributeOverrides.get(turn)?.forEach(({ original, applied }, name) => {
+      if (turn.getAttribute(name) !== applied) {
+        return;
+      }
+
+      if (original === null) {
+        turn.removeAttribute(name);
+      } else {
+        turn.setAttribute(name, original);
+      }
+    });
+
+    attributeOverrides.delete(turn);
+  }
+
   function parkTurn(turn) {
     if (!turn.dataset.cglfPreview) {
       turn.dataset.cglfPreview = getTurnPreview(turn);
     }
 
-    if (!turn.dataset.cglfHadTabindex) {
-      turn.dataset.cglfHadTabindex = turn.hasAttribute("tabindex") ? "true" : "false";
-      turn.dataset.cglfOriginalTabindex = turn.getAttribute("tabindex") || "";
-    }
-
     turn.dataset.cglfRole = getTurnRole(turn);
     turn.classList.add("cglf-parked");
     turn.classList.remove("cglf-expanded-once");
-    turn.setAttribute("tabindex", "0");
-    turn.setAttribute(
+    overrideAttribute(turn, "tabindex", "0");
+    overrideAttribute(
+      turn,
       "aria-label",
       `${turn.dataset.cglfRole} parked conversation turn. Press Enter to expand.`
     );
   }
 
-  function restoreTabindex(turn) {
-    if (!turn.dataset.cglfHadTabindex) {
-      return;
-    }
-
-    if (turn.dataset.cglfHadTabindex === "true") {
-      turn.setAttribute("tabindex", turn.dataset.cglfOriginalTabindex ?? "");
-    } else {
-      turn.removeAttribute("tabindex");
-    }
-  }
-
   function unparkTurn(turn, rememberExpansion = false) {
     turn.classList.remove("cglf-parked");
     turn.classList.add("cglf-expanded-once");
-    turn.removeAttribute("aria-label");
 
     if (rememberExpansion) {
       turn.dataset.cglfUserExpanded = "true";
     }
 
-    restoreTabindex(turn);
+    restoreAttributes(turn);
   }
 
   function resetTurn(turn) {
-    restoreTabindex(turn);
+    restoreAttributes(turn);
     turn.classList.remove("cglf-parked", "cglf-contained-turn", "cglf-expanded-once");
-    turn.removeAttribute("aria-label");
     delete turn.dataset.cglfPreview;
     delete turn.dataset.cglfRole;
     delete turn.dataset.cglfUserExpanded;
     delete turn.dataset.cglfOptimizeHeavyBlocks;
-    delete turn.dataset.cglfHadTabindex;
-    delete turn.dataset.cglfOriginalTabindex;
   }
 
   function ensureBadge() {

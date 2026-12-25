@@ -355,6 +355,120 @@ async function run() {
     assert(expandedAll.containedTurns === appendedTurns, `Expected ${appendedTurns} contained turns after expand all, got ${expandedAll.containedTurns}.`);
     assert(expandedAll.badgeText === null, `Expected badge hidden after expand all, got ${expandedAll.badgeText}.`);
 
+    console.log("Checking attribute restoration, in-use turns, and nested candidates");
+    await evaluate(pageClient, `chrome.storage.sync.set({ enabled: false })`);
+    await waitFor(pageClient, "document.querySelectorAll('.cglf-contained-turn').length === 0");
+    await evaluate(pageClient, `(() => {
+      const turns = Array.from(document.querySelector('#conversation').children);
+      const live = turns[turns.length - 1];
+      const button = document.createElement('button');
+      const draft = document.createElement('textarea');
+      const outer = document.createElement('div');
+      const inner = document.createElement('div');
+
+      turns[0].setAttribute('aria-label', 'Original label');
+      turns[0].setAttribute('tabindex', '-1');
+      turns[1].setAttribute('aria-label', '');
+      live.setAttribute('aria-label', 'Live label');
+      live.setAttribute('tabindex', '0');
+
+      button.textContent = 'Fixture action';
+      turns[3].append(button);
+      turns[4].append(draft);
+
+      outer.dataset.testid = 'conversation-turn-nested-outer';
+      inner.dataset.testid = 'conversation-turn-nested-inner';
+      inner.textContent = 'Nested fixture text. '.repeat(20);
+      outer.append(inner);
+      turns[5].append(outer);
+
+      window.__cglfFixture = {
+        turns,
+        live,
+        nested: [outer, inner],
+        snapshot: () => JSON.stringify(turns.map((turn) => [
+          turn.getAttribute('aria-label'),
+          turn.getAttribute('tabindex'),
+          turn.innerHTML
+        ]))
+      };
+      window.__cglfFixture.before = window.__cglfFixture.snapshot();
+      button.focus();
+    })()`);
+
+    // The focused turn and the turn with an open draft both stay live.
+    await evaluate(pageClient, `chrome.storage.sync.set({ enabled: true })`);
+    await waitFor(pageClient, `document.querySelectorAll('.cglf-parked').length === ${appendedAggressiveParkedTurns - 2}`);
+
+    const inUse = await evaluate(pageClient, `(() => {
+      const { turns, live, nested } = window.__cglfFixture;
+      const isParked = (turn) => turn.classList.contains('cglf-parked');
+
+      return {
+        labelledParked: isParked(turns[0]),
+        parkedLabel: turns[0].getAttribute('aria-label'),
+        parkedTabindex: turns[0].getAttribute('tabindex'),
+        focusedParked: isParked(turns[3]),
+        draftParked: isParked(turns[4]),
+        nestedOwnerParked: isParked(turns[5]),
+        nestedTouched: nested.some((node) => node.className !== ''),
+        liveLabel: live.getAttribute('aria-label'),
+        liveTabindex: live.getAttribute('tabindex')
+      };
+    })()`);
+    assert(inUse.labelledParked, "Expected the labelled turn to be parked.");
+    assert(inUse.parkedLabel.includes("Press Enter to expand"), `Unexpected parked label: ${inUse.parkedLabel}.`);
+    assert(inUse.parkedTabindex === "0", `Expected parked tabindex 0, got ${inUse.parkedTabindex}.`);
+    assert(!inUse.focusedParked, "Expected the focused turn to stay live.");
+    assert(!inUse.draftParked, "Expected the turn with an open editor to stay live.");
+    assert(inUse.nestedOwnerParked, "Expected the outermost nested candidate to be parked.");
+    assert(!inUse.nestedTouched, "Expected nested candidates to be ignored.");
+    assert(inUse.liveLabel === "Live label", `Expected live aria-label to survive, got ${inUse.liveLabel}.`);
+    assert(inUse.liveTabindex === "0", `Expected live tabindex to survive, got ${inUse.liveTabindex}.`);
+
+    // Moving focus to a placeholder releases the old turn without expanding the placeholder.
+    await evaluate(pageClient, `(() => {
+      const { turns } = window.__cglfFixture;
+      turns[2].focus();
+      turns[6].setAttribute('aria-label', 'Updated while parked');
+      return window.__cglfDemo.sendRuntimeMessage({ type: 'CGLF_RUN_NOW' });
+    })()`);
+    await waitFor(pageClient, `document.querySelectorAll('.cglf-parked').length === ${appendedAggressiveParkedTurns - 1}`);
+
+    const expanded = await evaluate(pageClient, `(() => {
+      const { turns } = window.__cglfFixture;
+      const read = (turn) => [turn.getAttribute('aria-label'), turn.getAttribute('tabindex')];
+      const placeholderParked = turns[2].classList.contains('cglf-parked');
+      const placeholderFocused = document.activeElement === turns[2];
+
+      turns[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      turns[1].click();
+
+      return { placeholderParked, placeholderFocused, labelled: read(turns[0]), emptyLabel: read(turns[1]) };
+    })()`);
+    assert(expanded.placeholderParked && expanded.placeholderFocused, "Expected a focused placeholder to stay parked and focused.");
+    assert(
+      JSON.stringify(expanded.labelled) === JSON.stringify(["Original label", "-1"]),
+      `Expected original attributes after expand, got ${JSON.stringify(expanded.labelled)}.`
+    );
+    assert(
+      JSON.stringify(expanded.emptyLabel) === JSON.stringify(["", null]),
+      `Expected empty aria-label and no tabindex after expand, got ${JSON.stringify(expanded.emptyLabel)}.`
+    );
+
+    await evaluate(pageClient, `chrome.storage.sync.set({ enabled: false })`);
+    await waitFor(pageClient, "document.querySelectorAll('.cglf-contained-turn').length === 0");
+
+    const restored = await evaluate(pageClient, `(() => {
+      const { turns, before, snapshot } = window.__cglfFixture;
+      const updatedLabel = turns[6].getAttribute('aria-label');
+
+      turns[6].removeAttribute('aria-label');
+      return { updatedLabel, matches: snapshot() === before };
+    })()`);
+    assert(restored.updatedLabel === "Updated while parked", `Expected the page's own label update to survive, got ${restored.updatedLabel}.`);
+    assert(restored.matches, "Expected attributes and content to match the original after disable.");
+
     console.log("Long-thread simulation passed.");
     console.log(JSON.stringify({
       initial,
@@ -362,7 +476,10 @@ async function run() {
       disabled,
       aggressive,
       afterAppend,
-      expandedAll
+      expandedAll,
+      inUse,
+      expanded,
+      restored
     }, null, 2));
   } finally {
     pageClient?.close();

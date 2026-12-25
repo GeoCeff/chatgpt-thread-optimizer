@@ -26,6 +26,9 @@ This launches a temporary browser, serves the local demo fixture, and verifies:
 - Aggressive settings park more turns.
 - Newly appended turns are detected.
 - Expand-all runtime messaging works.
+- Original `aria-label` and `tabindex` values survive parking, expanding, and disabling.
+- Focused turns and turns with an open editor are not parked.
+- Nested turn candidates are ignored in favor of the outermost turn.
 
 Set `CGLF_FIXTURE_TURNS` to increase thread size.
 
