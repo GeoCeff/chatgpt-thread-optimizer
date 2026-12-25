@@ -7,49 +7,189 @@
     <link rel="stylesheet" href="popup.css">
   </head>
   <body>
-    <main class="popup">
+    <main class="popup" data-enabled="true" data-connection="loading">
       <header class="header">
-        <div>
-          <h1>Thread Optimizer</h1>
-          <p id="status">Waiting for ChatGPT</p>
+        <div class="title-block">
+          <div class="title-row">
+            <h1>Thread Optimizer</h1>
+            <span id="statePill" class="state-pill">Active</span>
+          </div>
+          <p id="status" class="status" role="status" aria-live="polite">
+            Checking active tab...
+          </p>
         </div>
         <label class="switch" aria-label="Enable Thread Optimizer">
           <input id="enabled" type="checkbox">
-          <span></span>
+          <span aria-hidden="true"></span>
         </label>
       </header>
 
-      <section class="control">
-        <label for="keepLastTurns">Keep recent turns live</label>
-        <div class="range-row">
-          <input id="keepLastTurns" type="range" min="2" max="40" step="1">
-          <output id="keepLastTurnsValue"></output>
+      <section class="card stats-card" aria-labelledby="statsHeading">
+        <div class="stats-top">
+          <div class="stats-primary">
+            <h2 id="statsHeading" class="sr-only">Current tab optimization status</h2>
+            <span id="statCounts" class="stat-counts">— / —</span>
+            <span class="stat-unit">parked / total</span>
+          </div>
+          <span id="statPercent" class="stat-percent">—</span>
         </div>
+
+        <div
+          id="ratioTrack"
+          class="ratio-track"
+          role="progressbar"
+          aria-label="Parked turns ratio"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+          aria-valuetext="Checking active tab"
+        >
+          <div id="ratioFill" class="ratio-fill"></div>
+        </div>
+
+        <p id="statDetail" class="stat-detail">
+          Connecting to the current tab...
+        </p>
       </section>
 
-      <section class="control">
-        <label for="minCharactersToPark">Park turns over characters</label>
-        <div class="range-row">
-          <input id="minCharactersToPark" type="range" min="80" max="1200" step="20">
-          <output id="minCharactersToParkValue"></output>
+      <section class="presets" aria-labelledby="presetsHeading">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 id="presetsHeading" class="section-title">Preset</h2>
+            <span id="presetBadge" class="preset-badge" data-preset="balanced">Balanced</span>
+          </div>
+          <button
+            id="resetDefaults"
+            class="reset-btn"
+            type="button"
+            title="Reset sliders and options to Balanced defaults"
+          >
+            Reset defaults
+          </button>
         </div>
+
+        <div class="preset-group" role="group" aria-label="Optimization presets">
+          <button
+            type="button"
+            class="preset-btn"
+            data-preset="conservative"
+            aria-pressed="false"
+          >
+            Conservative
+          </button>
+          <button
+            type="button"
+            class="preset-btn"
+            data-preset="balanced"
+            aria-pressed="true"
+          >
+            Balanced
+          </button>
+          <button
+            type="button"
+            class="preset-btn"
+            data-preset="aggressive"
+            aria-pressed="false"
+          >
+            Aggressive
+          </button>
+        </div>
+
+        <p id="presetSummary" class="helper-text preset-summary">
+          Default balance: keeps 10 recent turns live and optimizes heavy blocks.
+        </p>
       </section>
 
-      <section class="checks">
-        <label>
-          <input id="optimizeHeavyBlocks" type="checkbox">
-          <span>Optimize code and tables</span>
-        </label>
-        <label>
-          <input id="showBadge" type="checkbox">
-          <span>Show parked count</span>
-        </label>
+      <section class="card controls-card" aria-label="Optimization settings">
+        <div class="control">
+          <div class="control-head">
+            <label for="keepLastTurns">Keep recent turns live</label>
+            <span class="value-chip">
+              <output id="keepLastTurnsValue" for="keepLastTurns">10</output>
+              <span class="value-unit">turns</span>
+            </span>
+          </div>
+          <input
+            id="keepLastTurns"
+            type="range"
+            min="2"
+            max="40"
+            step="1"
+            aria-describedby="keepLastTurnsHelp"
+          >
+          <p id="keepLastTurnsHelp" class="helper-text">
+            Keeps the newest turns fully rendered and ready to read or edit.
+          </p>
+        </div>
+
+        <div class="control">
+          <div class="control-head">
+            <label for="minCharactersToPark">Park turns over characters</label>
+            <span class="value-chip">
+              <output id="minCharactersToParkValue" for="minCharactersToPark">220</output>
+              <span class="value-unit">chars</span>
+            </span>
+          </div>
+          <input
+            id="minCharactersToPark"
+            type="range"
+            min="80"
+            max="1200"
+            step="20"
+            aria-describedby="minCharactersToParkHelp"
+          >
+          <p id="minCharactersToParkHelp" class="helper-text">
+            Older turns above this length collapse into click-to-expand placeholders.
+          </p>
+        </div>
+
+        <div class="checks">
+          <label class="check-item" for="optimizeHeavyBlocks">
+            <input
+              id="optimizeHeavyBlocks"
+              type="checkbox"
+              aria-describedby="optimizeHeavyBlocksHelp"
+            >
+            <span class="check-copy">
+              <span class="check-title">Optimize code and tables</span>
+              <span id="optimizeHeavyBlocksHelp" class="check-help">
+                Applies CSS content-visibility to off-screen code, tables, and markdown.
+              </span>
+            </span>
+          </label>
+
+          <label class="check-item" for="showBadge">
+            <input
+              id="showBadge"
+              type="checkbox"
+              aria-describedby="showBadgeHelp"
+            >
+            <span class="check-copy">
+              <span class="check-title">Show parked count</span>
+              <span id="showBadgeHelp" class="check-help">
+                Displays a compact parked-turn pill in the corner of the page.
+              </span>
+            </span>
+          </label>
+        </div>
       </section>
 
       <footer class="actions">
-        <button id="runNow" type="button">Rescan</button>
-        <button id="expandAll" type="button">Expand all</button>
+        <button id="runNow" class="action-btn" type="button" title="Re-scan turns on the current tab">
+          Rescan
+        </button>
+        <button id="expandAll" class="action-btn" type="button" title="Expand all parked turns on the current tab">
+          Expand all
+        </button>
       </footer>
+
+      <p id="storageNotice" class="storage-notice" role="alert" hidden></p>
+
+      <aside class="scope-note" aria-label="Scope and privacy note">
+        <strong>Local rendering only.</strong>
+        Parks older turns in your browser DOM without changing conversation history, AI model,
+        token usage, or account credits. Results vary by thread length and device.
+      </aside>
     </main>
 
     <script src="popup.js"></script>

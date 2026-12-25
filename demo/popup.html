@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ChatGPT Thread Optimizer — Synthetic Popup Demo</title>
+    <link rel="stylesheet" href="demo.css">
+    <link rel="stylesheet" href="../src/content.css">
+    <style>
+      .demo-toolbar-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .demo-field {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .demo-field select {
+        height: 36px;
+        padding: 0 10px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--panel);
+        color: var(--text);
+        font: 600 12.5px/1 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      .demo-layout {
+        display: grid;
+        grid-template-columns: 368px minmax(0, 1fr);
+        align-items: start;
+        gap: 24px;
+        width: min(1260px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 24px 0 80px;
+      }
+
+      .popup-stage {
+        position: sticky;
+        top: 88px;
+        display: grid;
+        gap: 10px;
+      }
+
+      .popup-frame-wrap {
+        width: 350px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--panel);
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.1);
+        overflow: hidden;
+      }
+
+      #popup-frame {
+        display: block;
+        width: 348px;
+        height: 620px;
+        border: 0;
+      }
+
+      .popup-stage-note {
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.4;
+      }
+
+      .demo-layout .chat-shell {
+        width: 100%;
+        margin: 0;
+        padding: 0;
+      }
+
+      @media (max-width: 900px) {
+        .demo-layout {
+          grid-template-columns: 1fr;
+        }
+
+        .popup-stage {
+          position: static;
+          justify-items: center;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Thread Optimizer Popup Demo</h1>
+        <p>Runs the actual extension popup and content script against a local generated thread via chrome-shim.</p>
+      </div>
+      <div class="demo-toolbar-controls">
+        <label class="demo-field" for="tab-mode">
+          <span>Tab state</span>
+          <select id="tab-mode">
+            <option value="connected">Connected (synthetic ChatGPT)</option>
+            <option value="not-chatgpt">Non-ChatGPT tab</option>
+            <option value="no-tab">Missing active tab</option>
+            <option value="needs-refresh">Disconnected (refresh needed)</option>
+            <option value="permission">Permission error</option>
+            <option value="no-stats">Connected (no stats)</option>
+          </select>
+        </label>
+        <label class="demo-field" for="theme-mode">
+          <span>Popup theme</span>
+          <select id="theme-mode">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <button id="add-turn" type="button">Add turn</button>
+      </div>
+    </header>
+
+    <div class="demo-layout">
+      <aside class="popup-stage" aria-label="Synthetic extension popup preview">
+        <div class="popup-frame-wrap">
+          <iframe id="popup-frame" title="Thread Optimizer popup preview"></iframe>
+        </div>
+        <p class="popup-stage-note">
+          Synthetic test harness only: uses generated turns and <code>demo/chrome-shim.js</code> with no real ChatGPT session.
+        </p>
+      </aside>
+
+      <main class="chat-shell" aria-label="Generated synthetic conversation">
+        <section id="conversation" class="conversation"></section>
+      </main>
+    </div>
+
+    <script src="chrome-shim.js"></script>
+    <script src="demo.js"></script>
+    <script src="../src/content.js"></script>
+    <script>
+      (() => {
+        const frame = document.querySelector("#popup-frame");
+        const tabModeSelect = document.querySelector("#tab-mode");
+        const themeModeSelect = document.querySelector("#theme-mode");
+
+        function applyPopupTheme() {
+          const doc = frame.contentDocument;
+          if (!doc) {
+            return;
+          }
+
+          const theme = themeModeSelect.value;
+          if (theme === "system") {
+            delete doc.documentElement.dataset.theme;
+          } else {
+            doc.documentElement.dataset.theme = theme;
+          }
+        }
+
+        function syncFrameHeight() {
+          const doc = frame.contentDocument;
+          if (!doc?.body) {
+            return;
+          }
+
+          const popupRoot = doc.querySelector(".popup");
+          const measured = Math.ceil(
+            popupRoot ? popupRoot.getBoundingClientRect().height : doc.body.scrollHeight
+          );
+          if (measured > 200) {
+            frame.style.height = `${measured}px`;
+          }
+        }
+
+        async function mountPopup() {
+          const response = await fetch("../src/popup.html");
+          const html = await response.text();
+          const baseHref = new URL("../src/", location.href).href;
+          const bridge = `<base href="${baseHref}"><script>window.chrome = window.parent.chrome;<\/script>`;
+          frame.srcdoc = html.replace(/<head>/i, `<head>${bridge}`);
+        }
+
+        frame.addEventListener("load", () => {
+          applyPopupTheme();
+          syncFrameHeight();
+
+          const doc = frame.contentDocument;
+          if (doc?.body && typeof ResizeObserver === "function") {
+            const observer = new ResizeObserver(syncFrameHeight);
+            observer.observe(doc.body);
+          }
+        });
+
+        tabModeSelect.addEventListener("change", () => {
+          window.__cglfDemo.setTabMode(tabModeSelect.value);
+          mountPopup();
+        });
+
+        themeModeSelect.addEventListener("change", applyPopupTheme);
+
+        mountPopup();
+      })();
+    </script>
+  </body>
+</html>
