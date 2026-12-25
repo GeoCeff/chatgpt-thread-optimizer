@@ -33,6 +33,8 @@
 
   const state = {
     settings: { ...DEFAULT_SETTINGS },
+    // Lives only in this document, so a page reload always resumes parking.
+    paused: false,
     observer: null,
     scheduled: false,
     badge: null,
@@ -179,13 +181,21 @@
     return text.length > 180 ? `${text.slice(0, 177)}...` : text;
   }
 
+  function hasSelectedText(turn) {
+    const selection = window.getSelection();
+
+    return Boolean(selection && !selection.isCollapsed && selection.containsNode(turn, true));
+  }
+
   function isTurnInUse(turn) {
     const active = document.activeElement;
+    const isParked = turn.classList.contains("cglf-parked");
     // Focus on an already parked placeholder is keyboard navigation, not use of its content.
-    const isPlaceholderFocus = active === turn && turn.classList.contains("cglf-parked");
+    const isPlaceholderFocus = active === turn && isParked;
 
     return (
       (turn.contains(active) && !isPlaceholderFocus) ||
+      (!isParked && hasSelectedText(turn)) ||
       turn.querySelector(OPEN_EDITOR_SELECTOR) !== null
     );
   }
@@ -196,6 +206,7 @@
     const hasEnoughText = normalizeText(turn.textContent).length >= state.settings.minCharactersToPark;
 
     return (
+      !state.paused &&
       isOlderThanWindow &&
       hasEnoughText &&
       turn.dataset.cglfUserExpanded !== "true" &&
@@ -225,9 +236,36 @@
     turn.setAttribute(name, value);
   }
 
-  function restoreAttributes(turn) {
-    attributeOverrides.get(turn)?.forEach(({ original, applied }, name) => {
-      if (turn.getAttribute(name) !== applied) {
+  function handleExpandedTurnBlur(event) {
+    const turn = event.currentTarget;
+
+    if (!turn.classList.contains("cglf-parked")) {
+      restoreAttributes(turn, true);
+    }
+  }
+
+  function restoreAttributes(turn, keepFocus = false) {
+    const overrides = attributeOverrides.get(turn);
+
+    overrides?.forEach(({ original, applied }, name) => {
+      const isApplied = turn.getAttribute(name) === applied;
+
+      // Dropping tabindex from the focused turn would lose focus, so wait until it moves on.
+      // The window losing focus also fires blur; activeElement is unchanged, so this re-arms.
+      if (
+        keepFocus &&
+        isApplied &&
+        name === "tabindex" &&
+        original === null &&
+        document.activeElement === turn
+      ) {
+        turn.addEventListener("blur", handleExpandedTurnBlur, { once: true });
+        return;
+      }
+
+      overrides.delete(name);
+
+      if (!isApplied) {
         return;
       }
 
@@ -238,7 +276,9 @@
       }
     });
 
-    attributeOverrides.delete(turn);
+    if (!overrides?.size) {
+      attributeOverrides.delete(turn);
+    }
   }
 
   function parkTurn(turn) {
@@ -265,7 +305,7 @@
       turn.dataset.cglfUserExpanded = "true";
     }
 
-    restoreAttributes(turn);
+    restoreAttributes(turn, true);
   }
 
   function resetTurn(turn) {
@@ -381,40 +421,44 @@
     scheduleOptimizer();
   }
 
+  function getStatus() {
+    return {
+      settings: state.settings,
+      stats: state.stats,
+      paused: state.paused
+    };
+  }
+
   function handleMessages(message, _sender, sendResponse) {
     if (message?.type === "CGLF_GET_STATUS") {
-      sendResponse({
-        settings: state.settings,
-        stats: state.stats
-      });
+      sendResponse(getStatus());
       return true;
     }
 
     if (message?.type === "CGLF_APPLY_SETTINGS") {
       state.settings = sanitizeSettings({ ...state.settings, ...message.settings });
       scheduleOptimizer();
-      sendResponse({
-        settings: state.settings,
-        stats: state.stats
-      });
+      sendResponse(getStatus());
+      return true;
+    }
+
+    if (message?.type === "CGLF_SET_PAUSED") {
+      state.paused = message.paused === true;
+      // Run now so the reply carries the resulting counts, not the previous ones.
+      runOptimizer();
+      sendResponse(getStatus());
       return true;
     }
 
     if (message?.type === "CGLF_EXPAND_ALL") {
       expandAll();
-      sendResponse({
-        settings: state.settings,
-        stats: state.stats
-      });
+      sendResponse(getStatus());
       return true;
     }
 
     if (message?.type === "CGLF_RUN_NOW") {
       scheduleOptimizer();
-      sendResponse({
-        settings: state.settings,
-        stats: state.stats
-      });
+      sendResponse(getStatus());
       return true;
     }
 

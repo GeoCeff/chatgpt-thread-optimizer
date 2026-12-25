@@ -159,7 +159,8 @@ h1 {
   background: var(--accent);
 }
 
-.popup[data-enabled="false"] .state-pill::before {
+.popup[data-enabled="false"] .state-pill::before,
+.popup[data-tab-paused="true"] .state-pill::before {
   background: var(--subtle);
 }
 
@@ -541,13 +542,23 @@ input[type="range"]:focus-visible {
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.action-btn:hover {
+.action-btn:hover:not(:disabled) {
   background: var(--muted);
   border-color: var(--ink);
 }
 
-.action-btn:active {
+.action-btn:active:not(:disabled) {
   background: var(--muted-hover);
+}
+
+.action-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pause-btn,
+.pause-hint {
+  grid-column: 1 / -1;
 }
 
 button:focus-visible {

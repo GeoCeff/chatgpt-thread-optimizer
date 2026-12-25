@@ -59,7 +59,8 @@ The implementation favors reversible DOM and CSS changes over aggressive deletio
 
 The extension popup provides:
 
-- **Master enable toggle** with active/paused state indicator.
+- **Master enable toggle** with an Active / Off / Tab paused state indicator.
+- **Pause in this tab / Resume in this tab** (see [Pausing one tab](#pausing-one-tab)).
 - **Live parked/total turn ratio** showing actual parked vs. total turns and a simple progress bar when connected to a ChatGPT tab (with graceful fallbacks when disconnected, missing stats, or missing tab access).
 - **Optimization presets**:
   - **Conservative** (`20` recent turns live, `480` char threshold, heavy-block containment off)
@@ -68,6 +69,16 @@ The extension popup provides:
   - Automatically detects **Custom** when sliders or checkboxes differ from a preset, preserves the current enable toggle state when selecting presets, and offers one-click **Reset defaults**.
 - **Setting explanations & local-only disclosure**: clarifies that optimization affects local browser rendering only and never alters conversation history, model behavior, token usage, or account credits.
 - **Rescan** and **Expand all** actions for the active tab.
+
+### Pausing one tab
+
+The full text of a parked turn is hidden from the browser's find-in-page, copy, and screen readers. **Pause in this tab** restores every parked turn in the current tab and stops further parking there, including for new messages.
+
+- Other tabs, the master toggle, and your preset or custom settings are not changed.
+- **Resume in this tab** parks again using your current settings. Turns you expanded yourself stay expanded, and turns that hold focus, an open editor, or selected text stay live until a later rescan.
+- The pause is kept only in the page's memory. Reloading the page clears it; turning the master toggle off and on does not.
+- Off-screen rendering containment (`content-visibility: auto`) stays on while paused. It does not hide text from find, copy, or assistive technology.
+- The button is unavailable when the optimizer is off or no ChatGPT tab is connected.
 
 To preview the popup locally against a generated thread with `demo/chrome-shim.js`, run `npm run demo` and open `/demo/popup.html`.
 

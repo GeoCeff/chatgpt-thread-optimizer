@@ -136,7 +136,7 @@
       const response = await sendRuntimeMessage(message);
 
       if (tabMode === "no-stats") {
-        return response ? { settings: response.settings } : {};
+        return response ? { settings: response.settings, paused: response.paused } : {};
       }
 
       return response;
