@@ -21,6 +21,9 @@
     'article:has([data-message-author-role])'
   ];
 
+  const COMBINED_MESSAGE_SELECTOR = MESSAGE_SELECTORS.join(",");
+  const NON_WHITESPACE_PATTERN = /\S/;
+
   const OPEN_EDITOR_SELECTOR = [
     "textarea:not([readonly]):not([disabled])",
     '[contenteditable=""]',
@@ -138,22 +141,25 @@
   function getConversationTurns() {
     const root = getConversationRoot();
     const candidates = new Set();
-
-    MESSAGE_SELECTORS.forEach((selector) => {
-      try {
-        root.querySelectorAll(selector).forEach((node) => {
-          if (node instanceof HTMLElement) {
-            candidates.add(node);
-          }
-        });
-      } catch (_error) {
-        // Some Chromium builds disable :has() in extension contexts.
+    let needsSort = false;
+    const collect = (selector) => {
+      root.querySelectorAll(selector).forEach((node) => {
+        if (node instanceof HTMLElement) candidates.add(node);
+      });
+    };
+    try {
+      // The combined selector returns unique matches in document order.
+      collect(COMBINED_MESSAGE_SELECTOR);
+    } catch (_error) {
+      // Some Chromium builds disable :has() in extension contexts.
+      needsSort = true;
+      for (const selector of MESSAGE_SELECTORS) {
+        try { collect(selector); } catch (_innerError) { /* Skip unsupported selector. */ }
       }
-    });
-
-    return removeNestedCandidates(candidates, root)
-      .filter((node) => normalizeText(node.textContent).length > 0)
-      .sort(compareDocumentPosition);
+    }
+    const turns = removeNestedCandidates(candidates, root)
+      .filter((node) => NON_WHITESPACE_PATTERN.test(node.textContent || ""));
+    return needsSort ? turns.sort(compareDocumentPosition) : turns;
   }
 
   function getTurnRole(turn) {
@@ -171,9 +177,7 @@
     return "Turn";
   }
 
-  function getTurnPreview(turn) {
-    const text = normalizeText(turn.textContent);
-
+  function getTurnPreview(text) {
     if (!text) {
       return "Parked conversation turn";
     }
@@ -197,20 +201,6 @@
       (turn.contains(active) && !isPlaceholderFocus) ||
       (!isParked && hasSelectedText(turn)) ||
       turn.querySelector(OPEN_EDITOR_SELECTOR) !== null
-    );
-  }
-
-  function shouldParkTurn(turn, index, turns) {
-    const recentBoundary = turns.length - state.settings.keepLastTurns;
-    const isOlderThanWindow = index < recentBoundary;
-    const hasEnoughText = normalizeText(turn.textContent).length >= state.settings.minCharactersToPark;
-
-    return (
-      !state.paused &&
-      isOlderThanWindow &&
-      hasEnoughText &&
-      turn.dataset.cglfUserExpanded !== "true" &&
-      !isTurnInUse(turn)
     );
   }
 
@@ -281,9 +271,9 @@
     }
   }
 
-  function parkTurn(turn) {
+  function parkTurn(turn, normalizedText) {
     if (!turn.dataset.cglfPreview) {
-      turn.dataset.cglfPreview = getTurnPreview(turn);
+      turn.dataset.cglfPreview = getTurnPreview(normalizedText);
     }
 
     turn.dataset.cglfRole = getTurnRole(turn);
@@ -355,28 +345,53 @@
 
     try {
       const turns = getConversationTurns();
+      const totalTurns = turns.length;
+      const recentBoundary = totalTurns - state.settings.keepLastTurns;
+      const minChars = state.settings.minCharactersToPark;
       let parkedTurns = 0;
       let containedTurns = 0;
 
-      turns.forEach((turn, index) => {
+      for (let index = 0; index < totalTurns; index += 1) {
+        const turn = turns[index];
+
         if (!state.settings.enabled) {
           resetTurn(turn);
-          return;
+          continue;
         }
 
         containTurn(turn);
         containedTurns += 1;
 
-        if (shouldParkTurn(turn, index, turns)) {
-          parkTurn(turn);
+        const rawText = String(turn.textContent || "");
+        let normalizedText = null;
+        let shouldPark = false;
+
+        if (
+          !state.paused &&
+          index < recentBoundary &&
+          turn.dataset.cglfUserExpanded !== "true" &&
+          rawText.length >= minChars
+        ) {
+          normalizedText = normalizeText(rawText);
+
+          if (
+            normalizedText.length >= minChars &&
+            !isTurnInUse(turn)
+          ) {
+            shouldPark = true;
+          }
+        }
+
+        if (shouldPark) {
+          parkTurn(turn, normalizedText);
           parkedTurns += 1;
         } else {
           unparkTurn(turn);
         }
-      });
+      }
 
       state.stats = {
-        totalTurns: turns.length,
+        totalTurns,
         parkedTurns,
         containedTurns,
         lastRunAt: new Date().toISOString()
