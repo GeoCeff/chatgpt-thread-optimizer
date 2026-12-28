@@ -45,6 +45,11 @@
       totalTurns: 0,
       parkedTurns: 0,
       containedTurns: 0,
+      recentProtectedTurns: 0,
+      userExpandedTurns: 0,
+      shortTurns: 0,
+      inUseTurns: 0,
+      eligiblePausedTurns: 0,
       lastRunAt: null
     }
   };
@@ -350,6 +355,11 @@
       const minChars = state.settings.minCharactersToPark;
       let parkedTurns = 0;
       let containedTurns = 0;
+      let recentProtectedTurns = 0;
+      let userExpandedTurns = 0;
+      let shortTurns = 0;
+      let inUseTurns = 0;
+      let eligiblePausedTurns = 0;
 
       for (let index = 0; index < totalTurns; index += 1) {
         const turn = turns[index];
@@ -366,18 +376,22 @@
         let normalizedText = null;
         let shouldPark = false;
 
-        if (
-          !state.paused &&
-          index < recentBoundary &&
-          turn.dataset.cglfUserExpanded !== "true" &&
-          rawText.length >= minChars
-        ) {
+        if (index >= recentBoundary) {
+          recentProtectedTurns += 1;
+        } else if (turn.dataset.cglfUserExpanded === "true") {
+          userExpandedTurns += 1;
+        } else if (rawText.length < minChars) {
+          shortTurns += 1;
+        } else if (state.paused) {
+          eligiblePausedTurns += 1;
+        } else {
           normalizedText = normalizeText(rawText);
 
-          if (
-            normalizedText.length >= minChars &&
-            !isTurnInUse(turn)
-          ) {
+          if (normalizedText.length < minChars) {
+            shortTurns += 1;
+          } else if (isTurnInUse(turn)) {
+            inUseTurns += 1;
+          } else {
             shouldPark = true;
           }
         }
@@ -394,6 +408,11 @@
         totalTurns,
         parkedTurns,
         containedTurns,
+        recentProtectedTurns,
+        userExpandedTurns,
+        shortTurns,
+        inUseTurns,
+        eligiblePausedTurns,
         lastRunAt: new Date().toISOString()
       };
 

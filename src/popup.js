@@ -55,6 +55,17 @@ const controls = {
   ratioTrack: document.querySelector("#ratioTrack"),
   ratioFill: document.querySelector("#ratioFill"),
   statDetail: document.querySelector("#statDetail"),
+  diagnosticsTag: document.querySelector("#diagnosticsTag"),
+  diagnosticsReason: document.querySelector("#diagnosticsReason"),
+  diagnosticsList: document.querySelector("#diagnosticsList"),
+  diagContained: document.querySelector("#diagContained"),
+  diagRecent: document.querySelector("#diagRecent"),
+  diagShort: document.querySelector("#diagShort"),
+  diagExpanded: document.querySelector("#diagExpanded"),
+  diagInUseRow: document.querySelector("#diagInUseRow"),
+  diagInUse: document.querySelector("#diagInUse"),
+  diagEligiblePausedRow: document.querySelector("#diagEligiblePausedRow"),
+  diagEligiblePaused: document.querySelector("#diagEligiblePaused"),
   presetBadge: document.querySelector("#presetBadge"),
   presetGroup: document.querySelector(".preset-group"),
   presetButtons: Array.from(document.querySelectorAll(".preset-btn[data-preset]")),
@@ -151,14 +162,31 @@ function sanitizeStats(raw) {
 
   const totalTurns = Math.max(0, Math.round(raw.totalTurns));
   const parkedTurns = Math.min(totalTurns, Math.max(0, Math.round(raw.parkedTurns)));
+  const containedTurns = Number.isFinite(raw.containedTurns)
+    ? Math.min(totalTurns, Math.max(0, Math.round(raw.containedTurns)))
+    : null;
   const liveTurns = Math.max(0, totalTurns - parkedTurns);
   const ratio = totalTurns > 0 ? Math.round((parkedTurns / totalTurns) * 100) : 0;
+  const clampCount = (value) => Math.min(totalTurns, Math.max(0, Math.round(value)));
+  const hasBreakdown =
+    Number.isFinite(raw.recentProtectedTurns) &&
+    Number.isFinite(raw.userExpandedTurns) &&
+    Number.isFinite(raw.shortTurns) &&
+    Number.isFinite(raw.inUseTurns) &&
+    Number.isFinite(raw.eligiblePausedTurns);
 
   return {
     totalTurns,
     parkedTurns,
+    containedTurns,
     liveTurns,
-    ratio
+    ratio,
+    hasBreakdown,
+    recentProtectedTurns: hasBreakdown ? clampCount(raw.recentProtectedTurns) : null,
+    userExpandedTurns: hasBreakdown ? clampCount(raw.userExpandedTurns) : null,
+    shortTurns: hasBreakdown ? clampCount(raw.shortTurns) : null,
+    inUseTurns: hasBreakdown ? clampCount(raw.inUseTurns) : null,
+    eligiblePausedTurns: hasBreakdown ? clampCount(raw.eligiblePausedTurns) : null
   };
 }
 
@@ -260,9 +288,125 @@ function renderPauseState() {
   controls.expandAll.disabled = isPaused;
 }
 
+function renderDiagnostics() {
+  const hideList = () => {
+    controls.diagnosticsList.hidden = true;
+  };
+
+  if (connectionState === "loading") {
+    controls.diagnosticsTag.textContent = "Checking";
+    controls.diagnosticsReason.textContent =
+      "Checking the active tab for local optimizer stats...";
+    hideList();
+    return;
+  }
+
+  if (connectionState !== "connected") {
+    controls.diagnosticsTag.textContent = "Disconnected";
+    hideList();
+
+    switch (connectionReason) {
+      case "not-chatgpt":
+        controls.diagnosticsReason.textContent =
+          "No ChatGPT tab is active, so no local scan counts are available.";
+        break;
+      case "no-tab":
+        controls.diagnosticsReason.textContent =
+          "No active tab was found to inspect local rendering counts.";
+        break;
+      case "needs-refresh":
+        controls.diagnosticsReason.textContent =
+          "The page script is not reachable yet. Reload this ChatGPT tab, then click Rescan.";
+        break;
+      case "permission":
+        controls.diagnosticsReason.textContent =
+          "Site access for this tab is unavailable, so local scan counts cannot be read.";
+        break;
+      case "api-unavailable":
+        controls.diagnosticsReason.textContent =
+          "Browser tab APIs are unavailable in this context.";
+        break;
+      default:
+        controls.diagnosticsReason.textContent =
+          "Could not read local scan counts from the active tab.";
+        break;
+    }
+    return;
+  }
+
+  if (!lastStats) {
+    controls.diagnosticsTag.textContent = "Pending";
+    controls.diagnosticsReason.textContent =
+      "Connected to this tab, but no scan has reported counts yet. Try Rescan.";
+    hideList();
+    return;
+  }
+
+  if (!settings.enabled) {
+    controls.diagnosticsTag.textContent = "Off";
+    controls.diagnosticsReason.textContent =
+      lastStats.totalTurns > 0
+        ? `Optimization is off, so all ${lastStats.totalTurns} detected turns stay live with containment removed.`
+        : "Optimization is off, so no turns are parked or contained in this tab.";
+    hideList();
+    return;
+  }
+
+  if (lastStats.totalTurns === 0) {
+    controls.diagnosticsTag.textContent = "Empty";
+    controls.diagnosticsReason.textContent =
+      "No conversation turns matched the optimizer selectors on this page yet (empty chat, loading view, or changed layout).";
+    hideList();
+    return;
+  }
+
+  if (!lastStats.hasBreakdown) {
+    controls.diagnosticsTag.textContent = "Limited";
+    controls.diagnosticsReason.textContent =
+      lastStats.containedTurns !== null
+        ? `Totals only (${lastStats.containedTurns} contained). Reload this ChatGPT tab for the detailed turn breakdown.`
+        : "Totals only. Reload this ChatGPT tab for the detailed turn breakdown.";
+    hideList();
+    return;
+  }
+
+  const isPaused = tabPaused === true;
+  const containedLabel =
+    lastStats.containedTurns !== null ? `${lastStats.containedTurns} turns` : "—";
+
+  controls.diagContained.textContent = containedLabel;
+  controls.diagRecent.textContent = String(lastStats.recentProtectedTurns);
+  controls.diagShort.textContent = String(lastStats.shortTurns);
+  controls.diagExpanded.textContent = String(lastStats.userExpandedTurns);
+  controls.diagInUse.textContent = String(lastStats.inUseTurns);
+  controls.diagEligiblePaused.textContent = String(lastStats.eligiblePausedTurns);
+  controls.diagInUseRow.hidden = isPaused;
+  controls.diagEligiblePausedRow.hidden = !isPaused;
+  controls.diagnosticsList.hidden = false;
+
+  if (isPaused) {
+    controls.diagnosticsTag.textContent = "Paused";
+    controls.diagnosticsReason.textContent =
+      "Turn parking is paused in this tab only. Off-screen CSS containment stays active for detected turns until disabled.";
+    return;
+  }
+
+  if (lastStats.parkedTurns === 0) {
+    controls.diagnosticsTag.textContent = "None parked";
+    controls.diagnosticsReason.textContent =
+      "No turns qualified for parking on the last scan. Recent, short, expanded, or in-use turns stay live; CSS containment still applies.";
+    return;
+  }
+
+  controls.diagnosticsTag.textContent = "Active";
+  controls.diagnosticsReason.textContent =
+    "Eligible older turns are parked. These aggregate counts show why the remaining turns stay live.";
+}
+
 function renderStatusAndStats() {
   controls.popup.dataset.connection = connectionState;
   renderPauseState();
+  renderDiagnostics();
 
   if (connectionState === "loading") {
     setStatus("Checking active tab...");

@@ -52,6 +52,49 @@
         </p>
       </section>
 
+      <details id="diagnosticsPanel" class="card diagnostics">
+        <summary class="diagnostics-summary">
+          <span class="diagnostics-summary-title">Local diagnostics</span>
+          <span id="diagnosticsTag" class="diagnostics-tag">Checking</span>
+        </summary>
+        <div class="diagnostics-body">
+          <p id="diagnosticsReason" class="diagnostics-reason">
+            Checking the active tab for local optimizer stats...
+          </p>
+
+          <dl id="diagnosticsList" class="diagnostics-list" hidden>
+            <div class="diagnostics-row">
+              <dt>Off-screen containment</dt>
+              <dd id="diagContained">—</dd>
+            </div>
+            <div class="diagnostics-row">
+              <dt>Recent protected</dt>
+              <dd id="diagRecent">—</dd>
+            </div>
+            <div class="diagnostics-row">
+              <dt>Short (under threshold)</dt>
+              <dd id="diagShort">—</dd>
+            </div>
+            <div class="diagnostics-row">
+              <dt>Manually expanded</dt>
+              <dd id="diagExpanded">—</dd>
+            </div>
+            <div id="diagInUseRow" class="diagnostics-row">
+              <dt>In use right now</dt>
+              <dd id="diagInUse">—</dd>
+            </div>
+            <div id="diagEligiblePausedRow" class="diagnostics-row" hidden>
+              <dt>Older long turns while paused</dt>
+              <dd id="diagEligiblePaused">—</dd>
+            </div>
+          </dl>
+
+          <p class="diagnostics-note">
+            Reflects local DOM rendering only — not AI tokens, credits, or memory saved.
+          </p>
+        </div>
+      </details>
+
       <section class="presets" aria-labelledby="presetsHeading">
         <div class="section-header">
           <div class="section-title-group">

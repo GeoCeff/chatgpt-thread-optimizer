@@ -248,7 +248,19 @@ function readPopupExpression() {
       pauseFocused: Boolean(button) && doc.activeElement === button,
       expandDisabled: doc?.querySelector('#expandAll')?.disabled,
       enabled: doc?.querySelector('#enabled')?.checked,
-      parkedTurns: document.querySelectorAll('.cglf-parked').length
+      parkedTurns: document.querySelectorAll('.cglf-parked').length,
+      diagOpen: Boolean(doc?.querySelector('#diagnosticsPanel')?.open),
+      diagTag: text('#diagnosticsTag'),
+      diagReason: text('#diagnosticsReason'),
+      diagListHidden: Boolean(doc?.querySelector('#diagnosticsList')?.hidden),
+      diagContained: text('#diagContained'),
+      diagRecent: text('#diagRecent'),
+      diagShort: text('#diagShort'),
+      diagExpanded: text('#diagExpanded'),
+      diagInUse: text('#diagInUse'),
+      diagInUseHidden: Boolean(doc?.querySelector('#diagInUseRow')?.hidden),
+      diagEligiblePaused: text('#diagEligiblePaused'),
+      diagEligiblePausedHidden: Boolean(doc?.querySelector('#diagEligiblePausedRow')?.hidden)
     };
   })()`;
 }
@@ -537,6 +549,25 @@ async function run() {
     assert(paused.response.paused === true, "Expected the pause reply to report paused.");
     assert(paused.response.settings.enabled === true, "Expected pause to leave the global toggle on.");
     assert(paused.response.stats.parkedTurns === 0, `Expected the pause reply to report 0 parked, got ${paused.response.stats.parkedTurns}.`);
+    assert(paused.response.stats.eligiblePausedTurns === appendedTurns - 5 - 1, `Expected eligiblePausedTurns to reflect paused eligible turns, got ${paused.response.stats.eligiblePausedTurns}.`);
+    assert(paused.response.stats.userExpandedTurns === 1, `Expected 1 user-expanded turn while paused, got ${paused.response.stats.userExpandedTurns}.`);
+    assert(paused.response.stats.recentProtectedTurns === 5, `Expected 5 recent protected turns while paused, got ${paused.response.stats.recentProtectedTurns}.`);
+    assert(
+      paused.response.stats.parkedTurns +
+        paused.response.stats.recentProtectedTurns +
+        paused.response.stats.userExpandedTurns +
+        paused.response.stats.shortTurns +
+        paused.response.stats.inUseTurns +
+        paused.response.stats.eligiblePausedTurns ===
+        paused.response.stats.totalTurns,
+      "Expected paused diagnostic breakdown counts to sum to totalTurns."
+    );
+    assert(
+      Object.entries(paused.response.stats).every(
+        ([key, value]) => key === "lastRunAt" || typeof value === "number"
+      ),
+      "Expected diagnostics stats payload to contain only numeric counts and lastRunAt."
+    );
     assert(paused.parkedTurns === 0, `Expected 0 parked turns while paused, got ${paused.parkedTurns}.`);
     assert(paused.hiddenContent === 0, `Expected no hidden turn content while paused, got ${paused.hiddenContent}.`);
     assert(!paused.badgeExists, "Expected the badge hidden while paused.");
@@ -581,6 +612,20 @@ async function run() {
     assert(!resumed.userExpandedParked, "Expected a user-expanded turn to stay expanded after resume.");
     assert(!resumed.selectedParked, "Expected a turn with selected text to stay live on resume.");
     assert(resumed.parkedTurns === pausedTotalTurns - 10, `Expected ${pausedTotalTurns - 10} parked turns after resume, got ${resumed.parkedTurns}.`);
+    assert(resumed.response.stats.recentProtectedTurns === 8, `Expected 8 recent protected turns after resume, got ${resumed.response.stats.recentProtectedTurns}.`);
+    assert(resumed.response.stats.userExpandedTurns === 1, `Expected 1 user-expanded turn after resume, got ${resumed.response.stats.userExpandedTurns}.`);
+    assert(resumed.response.stats.inUseTurns === 1, `Expected 1 in-use turn after resume, got ${resumed.response.stats.inUseTurns}.`);
+    assert(resumed.response.stats.eligiblePausedTurns === 0, `Expected 0 eligiblePausedTurns after resume, got ${resumed.response.stats.eligiblePausedTurns}.`);
+    assert(
+      resumed.response.stats.parkedTurns +
+        resumed.response.stats.recentProtectedTurns +
+        resumed.response.stats.userExpandedTurns +
+        resumed.response.stats.shortTurns +
+        resumed.response.stats.inUseTurns +
+        resumed.response.stats.eligiblePausedTurns ===
+        resumed.response.stats.totalTurns,
+      "Expected resumed diagnostic breakdown counts to sum to totalTurns."
+    );
 
     await evaluate(pageClient, `(() => {
       window.getSelection().removeAllRanges();
@@ -598,6 +643,19 @@ async function run() {
     assert(popupActive.pill === "Active", `Expected Active pill, got ${popupActive.pill}.`);
     assert(popupActive.pauseLabel === "Pause in this tab", `Unexpected pause label: ${popupActive.pauseLabel}.`);
     assert(!popupActive.pauseDisabled && !popupActive.expandDisabled, "Expected popup actions enabled when connected.");
+    assert(!popupActive.diagOpen, "Expected diagnostics panel collapsed by default.");
+    assert(popupActive.diagTag === "Active", `Expected Active diagnostics tag, got ${popupActive.diagTag}.`);
+    assert(!popupActive.diagListHidden, "Expected diagnostics breakdown list available in Active state.");
+    assert(popupActive.diagContained === `${fixtureTurns} turns`, `Expected ${fixtureTurns} contained turns, got ${popupActive.diagContained}.`);
+    assert(popupActive.diagRecent === "10", `Expected 10 recent protected turns, got ${popupActive.diagRecent}.`);
+    assert(popupActive.diagShort === "0", `Expected 0 short turns, got ${popupActive.diagShort}.`);
+    assert(popupActive.diagExpanded === "0", `Expected 0 manually expanded turns, got ${popupActive.diagExpanded}.`);
+    assert(popupActive.diagInUse === "0" && !popupActive.diagInUseHidden, "Expected in-use row visible while active.");
+    assert(popupActive.diagEligiblePausedHidden, "Expected paused-eligible row hidden while active.");
+
+    await evaluate(pageClient, clickPopupExpression("#diagnosticsPanel > summary"));
+    const popupDiagOpen = await evaluate(pageClient, readPopupExpression());
+    assert(popupDiagOpen.diagOpen, "Expected clicking diagnostics summary to open the panel.");
 
     await evaluate(pageClient, clickPopupExpression("#togglePause"));
     const popupPaused = await waitForPopupStatus(pageClient, pausedStatus);
@@ -607,6 +665,10 @@ async function run() {
     assert(popupPaused.expandDisabled, "Expected Expand all disabled while paused.");
     assert(popupPaused.enabled && popupPaused.preset === "Balanced", "Expected global toggle and preset unchanged by pause.");
     assert(popupPaused.parkedTurns === 0, `Expected 0 parked turns from popup pause, got ${popupPaused.parkedTurns}.`);
+    assert(popupPaused.diagTag === "Paused", `Expected Paused diagnostics tag, got ${popupPaused.diagTag}.`);
+    assert(!popupPaused.diagListHidden, "Expected diagnostics breakdown visible while paused.");
+    assert(popupPaused.diagInUseHidden, "Expected in-use row hidden while paused.");
+    assert(!popupPaused.diagEligiblePausedHidden && popupPaused.diagEligiblePaused === String(defaultParkedTurns), `Expected ${defaultParkedTurns} turns held live by pause, got ${popupPaused.diagEligiblePaused}.`);
 
     const popupStorage = await evaluate(pageClient, `chrome.storage.sync.get(null).then(JSON.stringify)`);
     assert(popupStorage === "{}", `Expected popup pause not to write storage, got ${popupStorage}.`);
@@ -615,6 +677,7 @@ async function run() {
     await evaluate(pageClient, clickPopupExpression("#enabled"));
     const popupOff = await waitForPopupStatus(pageClient, `Off · ${fixtureTurns} turns live`);
     assert(popupOff.pill === "Off" && popupOff.pauseDisabled, "Expected pause unavailable while the optimizer is off.");
+    assert(popupOff.diagTag === "Off" && popupOff.diagListHidden, "Expected Off diagnostics state with breakdown hidden.");
     await evaluate(pageClient, clickPopupExpression("#enabled"));
     const popupBackOn = await waitForPopupStatus(pageClient, pausedStatus);
     assert(popupBackOn.parkedTurns === 0 && !popupBackOn.pauseDisabled, "Expected the tab to stay paused after toggling the optimizer.");
@@ -627,6 +690,7 @@ async function run() {
     await evaluate(pageClient, clickPopupExpression("#runNow"));
     const popupUnavailable = await waitForPopupStatus(pageClient, "Open ChatGPT to connect");
     assert(popupUnavailable.pauseDisabled, "Expected pause unavailable on a non-ChatGPT tab.");
+    assert(popupUnavailable.diagTag === "Disconnected" && popupUnavailable.diagListHidden, "Expected Disconnected diagnostics state with breakdown hidden.");
 
     await evaluate(pageClient, `window.__cglfDemo.setTabMode('connected')`);
     await evaluate(pageClient, clickPopupExpression("#runNow"));
